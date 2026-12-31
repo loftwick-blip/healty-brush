@@ -152,7 +152,8 @@ HG.dogTeethKinds = {
 };
 HG.dogTeeth = {
   cx: 180, cy: 320,          // 입 중심
-  rx: 150, ry: 150,          // 이빨 뿌리(잇몸선) 곡선 반지름
+  gap: 34,                   // 위턱/아래턱 곡선 중심을 위아래로 이만큼씩 벌림 (클수록 사이 공간이 큼)
+  rx: 150, ry: 140,          // 이빨 뿌리(잇몸선) 곡선 반지름
   lipRx: 172, lipRy: 230,    // 입술(입 가장자리) 타원 반지름
   upper: [
     { kind: 'premolar', phi: -78 }, { kind: 'premolar', phi: -62 }, { kind: 'canine', phi: -45 },
@@ -250,10 +251,11 @@ HG.Teeth = {
     for (const upper of [true, false]) {
       for (const s of (upper ? D.upper : D.lower)) {
         const def = K[s.kind], phi = s.phi * Math.PI / 180;
+        const acy = upper ? D.cy - D.gap : D.cy + D.gap;          // 이 턱 곡선의 중심 y
         const gx = D.cx + D.rx * Math.sin(phi);
-        const gy = upper ? D.cy - D.ry * Math.cos(phi) : D.cy + D.ry * Math.cos(phi);
-        const dx = D.cx - gx, dy = D.cy - gy, len = Math.hypot(dx, dy);
-        const theta = Math.atan2(-dx / len, dy / len);   // 로컬 +y(뿌리에서 끝 방향)가 입 중심을 향하게
+        const gy = upper ? acy - D.ry * Math.cos(phi) : acy + D.ry * Math.cos(phi);
+        const dx = D.cx - gx, dy = acy - gy, len = Math.hypot(dx, dy);
+        const theta = Math.atan2(-dx / len, dy / len);   // 로컬 +y(뿌리에서 끝 방향)가 이 턱 곡선 중심을 향하게
         teeth.push({ kind: s.kind, def, upper, gx, gy, theta, w: def.w, h: def.h });
       }
     }
@@ -330,7 +332,9 @@ HG.Mood = {
   // 잇몸 구역: 이빨 뿌리 곡선 바깥쪽이면서 입술 안쪽
   inGum(x, y) {
     const D = HG.dogTeeth;
-    const arch = Math.hypot((x - D.cx) / D.rx, (y - D.cy) / D.ry);
+    const top = D.cy - D.gap, bot = D.cy + D.gap;
+    const dy = y < top ? y - top : y > bot ? y - bot : 0;        // 틈 구간은 x 거리만 본다
+    const arch = Math.hypot((x - D.cx) / D.rx, dy / D.ry);
     const lip = Math.hypot((x - D.cx) / D.lipRx, (y - D.cy) / D.lipRy);
     return arch > 0.98 && lip < 1;
   },
@@ -641,9 +645,13 @@ HG.Draw = {
     const D = HG.dogTeeth;
     c.fillStyle = '#fffaf0'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx + 8, D.lipRy + 10, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#ff8fae'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx, D.lipRy, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#7a2342'; c.beginPath(); c.ellipse(D.cx, D.cy, D.rx, D.ry, 0, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(D.cx, D.cy + 28, 92, 70, 0, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = '#e8588a'; c.lineWidth = 3; c.beginPath(); c.moveTo(D.cx, D.cy - 18); c.lineTo(D.cx, D.cy + 52); c.stroke();
+    c.fillStyle = '#7a2342'; c.beginPath();
+    c.ellipse(D.cx, D.cy - D.gap, D.rx, D.ry, 0, Math.PI, Math.PI * 2);     // 위쪽 반원
+    c.lineTo(D.cx + D.rx, D.cy + D.gap);
+    c.ellipse(D.cx, D.cy + D.gap, D.rx, D.ry, 0, 0, Math.PI);               // 아래쪽 반원
+    c.closePath(); c.fill();
+    c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(D.cx, D.cy + 14, 96, 70, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#e8588a'; c.lineWidth = 3; c.beginPath(); c.moveTo(D.cx, D.cy - 36); c.lineTo(D.cx, D.cy + 44); c.stroke();
     const off = (1 - open) * 70;
     for (const upper of [true, false]) {
       c.save(); c.translate(0, upper ? -off : off);
