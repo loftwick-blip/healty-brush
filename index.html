@@ -20,6 +20,7 @@ window.HG = window.HG || {};
 HG.config = {
   W: 360, H: 640,          // 논리 해상도 (화면 크기와 무관)
   roundSeconds: 30,
+  levelIndex: new URLSearchParams(location.search).get('mode') === 'dots' ? 0 : 1,   // 0 점 방식, 1 이빨 전체 닦기 (기본)
   brushRadius: 20,         // 칫솔 닿는 반경
   brushDamage: 1.0,        // 한 지점 통과당 치석 체력 감소 (클수록 잘 지워짐)
   mood: {                  // 헬띠 기분 게이지 (0이 되면 손을 물고 끝)
@@ -140,6 +141,23 @@ HG.levels = [
     maxPlaques: 16,                  // 동시에 존재할 수 있는 최대 개수
     spawnEvery: [1.0, 0.5],          // 새 플라그 생성 간격(초): 판 시작 -> 판 끝으로 갈수록 빨라짐
     weights: { small: 55, hard: 25, big: 12, golden: 8 }   // 종류별 등장 비율
+  },
+  {
+    // 이빨 전체가 플라그로 덮여 있고 닦아서 벗겨내는 방식 (config.levelIndex 또는 ?mode=dots 로 첫 번째 판과 전환)
+    id: 2, name: '이빨 전체 닦기', mode: 'coat', seed: 1002,
+    startPlaques: 0, maxPlaques: 2, spawnEvery: [6, 4],
+    weights: { golden: 1 },          // 보너스로 황금 플라그만 가끔 등장
+    coat: {
+      cell: 2,                       // 칸 크기(px). 작을수록 곱지만 느림
+      erode: 0.1,                    // 칫솔 한 지점 통과당 깎이는 두께 (두께 1 = 얇은 플라그)
+      radius: 16,                    // 칫솔 닿는 반경(px)
+      thickBlobs: 16, blobR: [9, 16], thick: 2.4,    // 두껍고 갈색인 덩어리 개수, 크기, 두께
+      cleanAt: 0.08,                 // 이빨 하나의 남은 플라그가 이 비율 이하면 '반짝' 처리
+      points: 1000,                  // 전부 닦았을 때 기본 점수
+      gumPerPx: 0.1,                 // 잇몸 위 문지름 100px당 기분 감소 (점 방식은 0.2). 이빨 전체 방식은 잇몸에 닿기 쉬워서 낮춤
+      drain: 4.0,                    // 이빨이 전부 더러울 때 초당 기분 감소 (닦을수록 줄어듦)
+      warn: 3.0                      // 초당 이 이상 닳으면 '플라그가 쌓였어요' 경고
+    }
   }
 ];
 
@@ -344,21 +362,23 @@ HG.Mood = {
   gain(m, amount) { m.value = Math.min(HG.config.mood.start, m.value + amount); },
   drain(m, amount) { m.value = Math.max(0, m.value - amount); },
   // 칫솔이 지나간 선분들: 잇몸 위 이동 거리와 칸별 누적 문지름을 기록
-  scrub(m, segments) {
-    const c = HG.config.mood;
+  scrub(m, segments, gumPer) {
+    const c = HG.config.mood; if (gumPer == null) gumPer = c.gumDrainPerPx;
     for (const s of segments) {
       const d = Math.hypot(s.x1 - s.x0, s.y1 - s.y0);
-      if (this.inGum(s.x1, s.y1)) { this.drain(m, d * c.gumDrainPerPx); m.gumFlash = 0.4; }
+      if (this.inGum(s.x1, s.y1)) { this.drain(m, d * gumPer); m.gumFlash = 0.4; }
       const key = Math.floor(s.x1 / c.hotCell) + ',' + Math.floor(s.y1 / c.hotCell);
       m.heat[key] = (m.heat[key] || 0) + d;
     }
   },
   // 이빨에 남은 플라그의 더러움 점수 합 (많이 쌓일수록 헬띠가 짜증냄)
   dirt(plaques) { let s = 0; for (const p of plaques) if (p.alive) s += p.def.dirt || 0; return s; },
-  update(m, dt, plaques) {
+  // coat: 이빨 전체 방식일 때 { frac: 남은 플라그 비율 0~1, drain: 전부 더러울 때 초당 감소, warn: 경고 기준 }
+  update(m, dt, plaques, coat) {
     const c = HG.config.mood;
     this.drain(m, c.baseDrain * dt);
-    m.pile = plaques ? Math.max(0, this.dirt(plaques) - c.pileFree) * c.pileDrainPerSec : 0;   // 초당 감소량
+    if (coat) { m.pile = coat.frac * coat.drain; m.warnAt = coat.warn; }
+    else { m.pile = plaques ? Math.max(0, this.dirt(plaques) - c.pileFree) * c.pileDrainPerSec : 0; m.warnAt = c.pileWarn; }   // 초당 감소량
     if (m.pile > 0) this.drain(m, m.pile * dt);
     m.hot = null;
     for (const k in m.heat) {
@@ -435,6 +455,88 @@ HG.Brush = {
       if (p.charge >= p.def.hold) { p.alive = false; popped.push(p); }
     }
     return popped;
+  }
+};
+
+</script>
+<script>
+// 이빨 전체 플라그 방식. 이빨 모양 안쪽을 작은 칸(cell)으로 나눠 칸마다 '플라그 두께'(dirt)를 가진다.
+// 칫솔이 지나가면 두께가 줄고, 0이 되면 하얀 이빨이 드러난다. 그리기는 칸 -> 작은 캔버스 -> 확대 순서.
+HG.Coat = {
+  _mask: null,
+  // 이빨 모양 마스크(한 번만 만들고 재사용): alpha(이빨 안쪽 정도), jaw(1 위턱 2 아래턱), tooth(이빨 번호+1)
+  buildMask(teeth, cs) {
+    if (this._mask && this._mask.cs === cs) return this._mask;
+    const W = HG.config.W, H = HG.config.H, GW = Math.ceil(W / cs), GH = Math.ceil(H / cs), n = GW * GH;
+    const cv = document.createElement('canvas'); cv.width = GW; cv.height = GH;
+    const c = cv.getContext('2d', { willReadFrequently: true });
+    const alpha = new Uint8Array(n), jaw = new Uint8Array(n), tooth = new Uint8Array(n), inner = [];
+    teeth.forEach((t, ti) => {
+      c.clearRect(0, 0, GW, GH);
+      c.save(); c.scale(1 / cs, 1 / cs); c.translate(t.gx, t.gy); c.rotate(t.theta); c.translate(-t.w / 2, 0);
+      HG.Draw.toothPath(c, t.kind, t.w, t.h); c.fillStyle = '#000'; c.fill(); c.restore();
+      const d = c.getImageData(0, 0, GW, GH).data;
+      for (let i = 0; i < n; i++) { const a = d[i * 4 + 3]; if (a > alpha[i]) { alpha[i] = a; jaw[i] = t.upper ? 1 : 2; tooth[i] = ti + 1; } }
+    });
+    for (let i = 0; i < n; i++) if (alpha[i] >= 250) inner.push(i);
+    return (this._mask = { cs, GW, GH, n, alpha, jaw, tooth, inner });
+  },
+  create(level, teeth, rnd) {
+    const cfg = level.coat, cs = cfg.cell, m = this.buildMask(teeth, cs), { GW, GH, n, alpha, tooth, inner } = m;
+    const dirt = new Float32Array(n);
+    for (let i = 0; i < n; i++) if (alpha[i] > 0) dirt[i] = 1;
+    for (let b = 0; b < cfg.thickBlobs; b++) {                       // 두껍고 갈색인 덩어리
+      const i0 = inner[Math.floor(rnd() * inner.length)], bx = i0 % GW, by = Math.floor(i0 / GW), rad = (cfg.blobR[0] + rnd() * (cfg.blobR[1] - cfg.blobR[0])) / cs;
+      for (let y = Math.max(0, Math.floor(by - rad)); y <= Math.min(GH - 1, Math.ceil(by + rad)); y++)
+        for (let x = Math.max(0, Math.floor(bx - rad)); x <= Math.min(GW - 1, Math.ceil(bx + rad)); x++) {
+          const i = y * GW + x, d = Math.hypot(x - bx, y - by);
+          if (alpha[i] > 0 && d < rad) dirt[i] = Math.max(dirt[i], 1 + (cfg.thick - 1) * Math.min(1, (1 - d / rad) * 2));
+        }
+    }
+    let total = 0; const toothInit = new Float32Array(teeth.length);
+    for (let i = 0; i < n; i++) if (alpha[i] > 0) { const v = dirt[i] * alpha[i] / 255; total += v; toothInit[tooth[i] - 1] += v; }
+    const layers = [1, 2].map(() => { const cv = document.createElement('canvas'); cv.width = GW; cv.height = GH; const cx = cv.getContext('2d'); return { cv, cx, img: cx.createImageData(GW, GH) }; });
+    return { cfg, m, dirt, total, remain: total, toothInit, toothRem: Float32Array.from(toothInit), toothClean: new Array(teeth.length).fill(false),
+             cleanCount: 0, teethN: teeth.length, ppd: cfg.points / total, dirty: true, layers, hit: 0 };
+  },
+  frac(co) { return co.remain / co.total; },
+  // 선분 위를 칫솔로 문지른다. 반환: removed(제거한 두께 합), clean(새로 깨끗해진 이빨 번호들)
+  erode(co, x0, y0, x1, y1) {
+    const { m, dirt, cfg } = co, { cs, GW, GH, alpha, tooth } = m, R = cfg.radius, out = { removed: 0, clean: [] };
+    const dist = Math.hypot(x1 - x0, y1 - y0), steps = Math.max(1, Math.ceil(dist / 6));
+    const rc = Math.ceil(R / cs), inner = R * 0.6;
+    for (let s = 1; s <= steps; s++) {
+      const x = x0 + (x1 - x0) * s / steps, y = y0 + (y1 - y0) * s / steps, cx = Math.floor(x / cs), cy = Math.floor(y / cs);
+      for (let yy = Math.max(0, cy - rc); yy <= Math.min(GH - 1, cy + rc); yy++)
+        for (let xx = Math.max(0, cx - rc); xx <= Math.min(GW - 1, cx + rc); xx++) {
+          const i = yy * GW + xx; if (dirt[i] <= 0 || alpha[i] === 0) continue;
+          const d = Math.hypot((xx + 0.5) * cs - x, (yy + 0.5) * cs - y); if (d > R) continue;
+          const w = d <= inner ? 1 : (R - d) / (R - inner), amt = Math.min(dirt[i], cfg.erode * w), v = amt * alpha[i] / 255;
+          dirt[i] -= amt; co.remain -= v; out.removed += v; co.toothRem[tooth[i] - 1] -= v;
+        }
+    }
+    if (out.removed > 0) {
+      co.dirty = true; co.hit = 0.12;
+      for (let ti = 0; ti < co.teethN; ti++) if (!co.toothClean[ti] && co.toothRem[ti] <= co.toothInit[ti] * cfg.cleanAt) { co.toothClean[ti] = true; co.cleanCount++; out.clean.push(ti); }
+    }
+    return out;
+  },
+  rebuild(co) {
+    const { m, dirt } = co, { alpha, jaw, n } = m;
+    for (let i = 0; i < n; i++) {
+      const a = alpha[i]; if (a === 0) continue;
+      const d = dirt[i], data = co.layers[jaw[i] - 1].img.data, o = i * 4;
+      if (d <= 0.02) { data[o + 3] = 0; continue; }
+      const t = Math.min(1, Math.max(0, (d - 0.5) / 1.9));
+      data[o] = 238 - 100 * t; data[o + 1] = 205 - 115 * t; data[o + 2] = 100 - 55 * t; data[o + 3] = a * Math.min(1, d / 0.5) * 0.93;
+    }
+    for (const L of co.layers) L.cx.putImageData(L.img, 0, 0);
+    co.dirty = false;
+  },
+  draw(c, co, upper) {
+    if (co.dirty) this.rebuild(co);
+    c.imageSmoothingEnabled = true;
+    c.drawImage(co.layers[upper ? 0 : 1].cv, 0, 0, HG.config.W, HG.config.H);
   }
 };
 
@@ -535,7 +637,7 @@ HG.Hud = {
   frame(c, state) {
     const W = HG.config.W, H = HG.config.H, m = state.mood, max = HG.config.mood.start;
     c.fillStyle = '#4a2a55'; c.font = 'bold 22px system-ui'; c.textAlign = 'left';
-    c.fillText('점수 ' + state.score, 16, 36);
+    c.fillText('점수 ' + Math.round(state.score), 16, 36);
     c.textAlign = 'right'; c.fillText(Math.ceil(state.time) + '초', W - 16, 36);
     // 기분 게이지
     const stage = HG.Mood.face(m), pct = m.value / max;
@@ -549,10 +651,11 @@ HG.Hud = {
     if (state.over) { /* 끝난 뒤에는 경고 숨김 */ }
     else if (m.hot) c.fillText('한 곳만 너무 오래! 헬띠가 아파해요', W / 2, 108);
     else if (m.gumFlash > 0) c.fillText('잇몸은 살살!', W / 2, 108);
-    else if (m.pile >= HG.config.mood.pileWarn) c.fillText('플라그가 쌓였어요! 헬띠가 짜증나요', W / 2, 108);
+    else if (m.pile >= (m.warnAt || HG.config.mood.pileWarn)) c.fillText('플라그가 쌓였어요! 헬띠가 짜증나요', W / 2, 108);
     // 하단 정보
     c.fillStyle = '#4a2a55'; c.font = '16px system-ui';
-    c.fillText('플라그 ' + state.plaques.filter(p => p.alive).length + '개   제거 ' + state.removed + '개', W / 2, 595);
+    if (state.coat) c.fillText('반짝 이빨 ' + state.coat.cleanCount + '/' + state.coat.teethN + '   깨끗함 ' + Math.round((1 - HG.Coat.frac(state.coat)) * 100) + '%', W / 2, 595);
+    else c.fillText('플라그 ' + state.plaques.filter(p => p.alive).length + '개   제거 ' + state.removed + '개', W / 2, 595);
   }
 };
 
@@ -708,6 +811,7 @@ HG.Draw = {
       c.save(); c.translate(0, upper ? -off : off);
       this.gumBumps(state.teeth, upper);
       for (const t of state.teeth) if (t.upper === upper) this.tooth(t);
+      if (state.coat) HG.Coat.draw(c, state.coat, upper);        // 이빨 전체를 덮은 플라그
       for (const p of state.plaques) if (p.alive && p.upper === upper) this.plaque(p);
       c.restore();
     }
@@ -753,13 +857,14 @@ HG.Draw = {
     if (state.phase === 'intro') { HG.Intro.draw(c, state); return; }
     this.scene(state, 1, 1);
     HG.Hud.frame(c, state);
-    if (state.over && (state.reason === 'time' || state.biteTime > HG.Bite.DURATION)) {
+    if (state.over && (state.reason !== 'bite' || state.biteTime > HG.Bite.DURATION)) {
       c.fillStyle = 'rgba(40,20,60,.75)'; c.fillRect(0, 0, W, H);
       c.textAlign = 'center'; c.fillStyle = '#fff'; c.font = 'bold 32px system-ui';
-      c.fillText(state.reason === 'bite' ? '헬띠한테 물렸어요!' : '시간 끝!', W / 2, 270);
+      c.fillText(state.reason === 'bite' ? '헬띠한테 물렸어요!' : state.reason === 'clear' ? '이빨이 반짝반짝!' : '시간 끝!', W / 2, 270);
       c.font = '22px system-ui';
-      c.fillText('점수 ' + state.score, W / 2, 320);
-      c.fillText('제거한 플라그 ' + state.removed + '개', W / 2, 355);
+      c.fillText('점수 ' + Math.round(state.score), W / 2, 320);
+      if (state.coat) c.fillText('반짝 이빨 ' + state.coat.cleanCount + '/' + state.coat.teethN + '   깨끗함 ' + Math.round((1 - HG.Coat.frac(state.coat)) * 100) + '%', W / 2, 355);
+      else c.fillText('제거한 플라그 ' + state.removed + '개', W / 2, 355);
       c.fillText('화면을 눌러 다시 하기', W / 2, 410);
     }
     if (HG.config.debug) {
@@ -817,12 +922,13 @@ HG.Intro = {
   HG.Input.init(canvas); HG.Draw.init(canvas); HG.Haptics.init();
 
   const state = HG.state = { phase: 'intro', introT: 0, score: 0, time: cfg.roundSeconds, over: false, reason: '', biteTime: 0, bite: null,
-    removed: 0, shake: 0, teeth: [], plaques: [], spawner: null, mood: null, treat: null };
+    removed: 0, shake: 0, teeth: [], plaques: [], spawner: null, mood: null, treat: null, coat: null, level: null, sparkle: 0 };
   function newRound() {
-    const level = HG.levels[0];
+    const level = HG.levels[cfg.levelIndex];
     Object.assign(state, { phase: 'intro', introT: 0, score: 0, time: cfg.roundSeconds, over: false, reason: '', biteTime: 0, bite: null,
       removed: 0, shake: 0, teeth: HG.Teeth.build(level), plaques: [], spawner: HG.Spawner.create(level),
-      mood: HG.Mood.create(), treat: HG.Treat.create() });
+      mood: HG.Mood.create(), treat: HG.Treat.create(), level, coat: null, sparkle: 0 });
+    if (level.mode === 'coat') state.coat = HG.Coat.create(level, state.teeth, state.spawner.rnd);
     HG.Spawner.fill(state.spawner, state.teeth, state.plaques, level.startPlaques);
     HG.Particles.list = [];
   }
@@ -855,12 +961,27 @@ HG.Intro = {
         HG.Haptics.pulse('bite');
         HG.Particles.burst(HG.Bite.handPos(state).x + 30, HG.dogTeeth.cy, 26, '#ffe14a');
       }
-      const ready = state.reason === 'time' || state.biteTime > HG.Bite.DURATION;
+      const ready = state.reason !== 'bite' || state.biteTime > HG.Bite.DURATION;
       if (ready && HG.Input.taps.length) newRound();
     } else {
       state.time -= dt;
       HG.Spawner.update(state.spawner, dt, cfg.roundSeconds - state.time, cfg.roundSeconds, state.teeth, state.plaques);
-      HG.Mood.scrub(state.mood, HG.Input.segments);
+      HG.Mood.scrub(state.mood, HG.Input.segments, state.coat ? state.coat.cfg.gumPerPx : null);
+      if (state.coat) {                                              // 이빨 전체 닦기: 칸 단위로 플라그를 깎는다
+        const co = state.coat; let got = 0;
+        for (const s of HG.Input.segments) {
+          const r = HG.Coat.erode(co, s.x0, s.y0, s.x1, s.y1); got += r.removed;
+          for (const ti of r.clean) {                                  // 이빨 하나가 깨끗해짐
+            const t = state.teeth[ti], p = HG.Teeth.toWorld(t, t.w / 2, t.h * 0.45);
+            state.score += 20; HG.Mood.gain(state.mood, 3); HG.Particles.burst(p.x, p.y, 14, '#fff6a8'); HG.Haptics.pulse('pop');
+          }
+        }
+        if (got > 0) {
+          state.score += got * co.ppd; HG.Haptics.pulse('scrub');
+          state.sparkle -= dt; if (state.sparkle <= 0 && HG.Input.down) { state.sparkle = 0.07; HG.Particles.burst(HG.Input.x, HG.Input.y, 3, '#ffffff'); }
+        }
+        if (co.hit > 0) co.hit -= dt;
+      }
       for (const s of HG.Input.segments)
         for (const p of HG.Brush.scrub(state.plaques, s.x0, s.y0, s.x1, s.y1)) onRemoved(p, false);
       for (const p of HG.Brush.hold(state.plaques, HG.Input.down, HG.Input.x, HG.Input.y, dt)) onRemoved(p, true);
@@ -871,14 +992,15 @@ HG.Intro = {
       state.plaques = state.plaques.filter(p => p.alive);                      // 죽은 플라그 정리
       const ate = HG.Treat.update(state.treat, dt, state.spawner.rnd, HG.Input.down, HG.Input.x, HG.Input.y, HG.Input.taps);
       if (ate) { HG.Haptics.pulse('treat'); HG.Mood.gain(state.mood, cfg.mood.treatGain); HG.Particles.burst(ate.x, ate.y, 18, '#ff7aa8'); }
-      HG.Mood.update(state.mood, dt, state.plaques);
+      HG.Mood.update(state.mood, dt, state.plaques, state.coat ? { frac: HG.Coat.frac(state.coat), drain: state.coat.cfg.drain, warn: state.coat.cfg.warn } : null);
       // 진동: 문지르는 중, 꾹 누르는 중, 경고
       if (state.plaques.some(p => p.hit > 0 && !p.def.hold)) HG.Haptics.pulse('scrub');
       if (state.plaques.some(p => p.def.hold && p.charge > 0 && p.hit > 0)) HG.Haptics.pulse('charge');
       if (state.mood.gumFlash > 0) HG.Haptics.pulse('gum');
       if (state.mood.hot) HG.Haptics.pulse('hot');
       if (state.shake > 0) state.shake -= dt;
-      if (HG.Mood.isEmpty(state.mood)) endRound('bite');
+      if (state.coat && state.coat.cleanCount === state.coat.teethN) { state.score += Math.ceil(state.time) * 20; state.time = Math.max(0, state.time); endRound('clear'); HG.Haptics.pulse('golden'); }
+      else if (HG.Mood.isEmpty(state.mood)) endRound('bite');
       else if (state.time <= 0) { state.time = 0; endRound('time'); }
     }
     if (state.over && state.shake > 0) state.shake -= dt;
