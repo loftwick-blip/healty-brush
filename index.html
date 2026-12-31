@@ -550,44 +550,38 @@ HG.Hud = {
 
 </script>
 <script>
-// M4: 기분이 0이 되면 헬띠가 손을 무는 마무리 연출 (피 없음, 만화 스타일)
+// M4: 기분이 0이 되면 입이 확 닫히며 손을 무는 마무리 연출 (피 없음, 만화 스타일)
+// 턱 이동은 draw.js의 scene()이 closeAmount()를 받아 처리한다. 여기서는 손과 글자만 그린다.
 HG.Bite = {
-  DURATION: 1.6,                         // 이 시간이 지나야 결과 화면과 재시작 가능
+  DURATION: 1.6,       // 이 시간이 지나야 결과 화면과 재시작 가능
+  CLOSE: 0.16,         // 입이 닫히는 데 걸리는 시간(초). 짧을수록 '확' 닫힘
+  OFFSET: 103,         // 닫힐 때 각 턱이 이동하는 거리(px). 이빨 끝이 손 위아래에 닿는 값
+  // 0(열림) -> 1(닫힘). 처음엔 느리다가 끝에서 빠르게 (확 닫히는 느낌)
+  closeAmount(t) { const x = Math.min(1, t / this.CLOSE); return x * x * x; },
+  // 손: 옆에서 입 속으로 들어와 가로로 놓인 모양 (손가락이 오른쪽을 향함)
   hand(c, x, y) {
+    c.save(); c.translate(x, y); c.rotate(Math.PI / 2);
     c.fillStyle = '#ffd2a8'; c.strokeStyle = '#c98a5a'; c.lineWidth = 3;
-    c.beginPath(); c.arc(x, y, 26, 0, Math.PI * 2); c.fill(); c.stroke();
-    for (let i = 0; i < 4; i++) { c.beginPath(); c.roundRect(x - 24 + i * 14, y - 58, 11, 40, 6); c.fill(); c.stroke(); }
-    c.beginPath(); c.roundRect(x + 18, y - 22, 34, 12, 6); c.fill(); c.stroke();
-  },
-  jaw(c, x, y, top, t) {              // t: 0(열림) -> 1(닫힘)
-    const open = 80 * (1 - t) + 6, dir = top ? -1 : 1;
-    const yy = y + dir * (open / 2 + 28);
-    c.save(); c.translate(x, yy);
-    c.fillStyle = '#c94a6d'; c.strokeStyle = '#7a1f3a'; c.lineWidth = 3;
-    c.beginPath(); c.roundRect(-85, top ? -50 : -10, 170, 60, top ? [30, 30, 8, 8] : [8, 8, 30, 30]); c.fill(); c.stroke();
-    c.fillStyle = '#fff'; c.strokeStyle = '#b89c7a'; c.lineWidth = 2;
-    for (let i = 0; i < 6; i++) {
-      const tx = -66 + i * 26; c.beginPath();
-      if (top) { c.moveTo(tx, 6); c.lineTo(tx + 24, 6); c.lineTo(tx + 12, 26); }
-      else { c.moveTo(tx, -6); c.lineTo(tx + 24, -6); c.lineTo(tx + 12, -26); }
-      c.closePath(); c.fill(); c.stroke();
-    }
+    c.beginPath(); c.roundRect(-18, 22, 36, 70, 10); c.fill(); c.stroke();            // 손목 (왼쪽 바깥으로)
+    c.beginPath(); c.arc(0, 0, 26, 0, Math.PI * 2); c.fill(); c.stroke();             // 손바닥
+    for (let i = 0; i < 4; i++) { c.beginPath(); c.roundRect(-24 + i * 14, -58, 11, 40, 6); c.fill(); c.stroke(); }
+    c.beginPath(); c.roundRect(18, -22, 34, 12, 6); c.fill(); c.stroke();             // 엄지
     c.restore();
   },
   draw(c, state) {
     const b = state.bite, t = state.biteTime;
-    const x = b.x, y = Math.min(430, Math.max(190, b.y));
-    c.fillStyle = 'rgba(0,0,0,' + Math.min(0.35, t) + ')'; c.fillRect(0, 0, HG.config.W, HG.config.H);
-    const close = Math.min(1, t / 0.35), shakeX = t > 0.35 ? Math.sin(t * 60) * 3 : 0;
-    this.hand(c, x + shakeX, y);
-    this.jaw(c, x, y, true, close); this.jaw(c, x, y, false, close);
-    if (t > 0.35) {
+    const x = Math.min(215, Math.max(145, b.x)), y = 320;
+    c.fillStyle = 'rgba(0,0,0,' + Math.min(0.3, t * 2) + ')'; c.fillRect(0, 0, HG.config.W, HG.config.H);
+    const jitter = t > this.CLOSE ? Math.sin(t * 70) * 2.5 * Math.max(0, 1 - (t - this.CLOSE) * 2) : 0;
+    this.hand(c, x - 30 + jitter, y);
+    if (t > this.CLOSE) {
       c.textAlign = 'center';
       c.fillStyle = '#fff200'; c.strokeStyle = '#a01010'; c.lineWidth = 6; c.font = 'bold 54px system-ui';
-      c.save(); c.translate(x, y - 130); c.rotate(-0.12);
+      const pop = 1 + Math.max(0, 0.35 - (t - this.CLOSE) * 2);
+      c.save(); c.translate(180, 125); c.rotate(-0.1); c.scale(pop, pop);
       c.strokeText('앙!!', 0, 0); c.fillText('앙!!', 0, 0); c.restore();
-      c.font = 'bold 30px system-ui'; c.lineWidth = 5;
-      c.save(); c.translate(x + 70, y + 110); c.rotate(0.1);
+      c.font = 'bold 32px system-ui'; c.lineWidth = 5;
+      c.save(); c.translate(255, 545); c.rotate(0.1);
       c.strokeText('아야!', 0, 0); c.fillText('아야!', 0, 0); c.restore();
     }
   }
@@ -687,16 +681,18 @@ HG.Draw = {
     c.fillStyle = '#ffd9e6'; c.fillRect(-10, -10, W + 20, H + 20);
     // 흰 털 + 입(분홍 잇몸 바탕) + 어두운 입 안 + 혀
     const D = HG.dogTeeth;
+    const bc = (state.over && state.reason === 'bite') ? HG.Bite.closeAmount(state.biteTime) : 0;   // 물림: 입이 닫힌 정도
+    const ge = D.gap - bc * HG.Bite.OFFSET;      // 입 안 공간의 위/아래 반원 중심 간격 (닫히면 줄어듦)
     c.fillStyle = '#fffaf0'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx + 8, D.lipRy + 10, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#ff8fae'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx, D.lipRy, 0, 0, Math.PI * 2); c.fill();
     c.fillStyle = '#7a2342'; c.beginPath();
-    c.ellipse(D.cx, D.cy - D.gap, D.rx, D.ry, 0, Math.PI, Math.PI * 2);     // 위쪽 반원
-    c.lineTo(D.cx + D.rx, D.cy + D.gap);
-    c.ellipse(D.cx, D.cy + D.gap, D.rx, D.ry, 0, 0, Math.PI);               // 아래쪽 반원
+    c.ellipse(D.cx, D.cy - ge, D.rx, D.ry, 0, Math.PI, Math.PI * 2);     // 위쪽 반원
+    c.lineTo(D.cx + D.rx, D.cy + ge);
+    c.ellipse(D.cx, D.cy + ge, D.rx, D.ry, 0, 0, Math.PI);               // 아래쪽 반원
     c.closePath(); c.fill();
     c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(D.cx, D.cy + 14, 96, 70, 0, 0, Math.PI * 2); c.fill();
     c.strokeStyle = '#e8588a'; c.lineWidth = 3; c.beginPath(); c.moveTo(D.cx, D.cy - 36); c.lineTo(D.cx, D.cy + 44); c.stroke();
-    const off = (1 - open) * 70;
+    const off = (1 - open) * 70 - bc * HG.Bite.OFFSET;
     for (const upper of [true, false]) {
       c.save(); c.translate(0, upper ? -off : off);
       this.gumBumps(state.teeth, upper);
@@ -807,9 +803,7 @@ HG.Intro = {
     state.over = true; state.reason = reason; state.biteTime = 0;
     if (reason === 'bite') {
       state.bite = { x: HG.Input.down ? HG.Input.x : 180, y: HG.Input.down ? HG.Input.y : 320 };
-      state.shake = 0.4;
-      HG.Haptics.pulse('bite');
-      HG.Particles.burst(state.bite.x, state.bite.y, 24, '#ffe14a');
+      state.slammed = false;           // 입이 완전히 닫히는 순간 효과를 한 번만 내기 위한 표시
     }
   }
 
@@ -820,6 +814,11 @@ HG.Intro = {
       if (state.introT >= HG.Intro.total()) state.phase = 'play';
     } else if (state.over) {
       state.biteTime += dt;
+      if (state.reason === 'bite' && !state.slammed && state.biteTime >= HG.Bite.CLOSE) {   // 입이 콱 닫힌 순간
+        state.slammed = true; state.shake = 0.4;
+        HG.Haptics.pulse('bite');
+        HG.Particles.burst(Math.min(215, Math.max(145, state.bite.x)), 320, 26, '#ffe14a');
+      }
       const ready = state.reason === 'time' || state.biteTime > HG.Bite.DURATION;
       if (ready && HG.Input.taps.length) newRound();
     } else {
