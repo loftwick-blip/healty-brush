@@ -152,6 +152,8 @@ HG.levels = [
       erode: 0.1,                    // 칫솔 한 지점 통과당 깎이는 두께 (두께 1 = 얇은 플라그)
       radius: 16,                    // 칫솔 닿는 반경(px)
       thickBlobs: 16, blobR: [9, 16], thick: 2.4,    // 두껍고 갈색인 덩어리 개수, 크기, 두께
+      comboWindow: 3,                // 이빨 하나를 깨끗하게 한 뒤 이 시간(초) 안에 다음 이빨을 깨끗하게 하면 콤보
+      comboStep: 25,                 // 콤보 보너스: n번째 연속이면 (n-1) x 이 값 (2연속 +25, 3연속 +50, 4연속 +75 ...)
       cleanAt: 0.08,                 // 이빨 하나의 남은 플라그가 이 비율 이하면 '반짝' 처리
       points: 1000,                  // 전부 닦았을 때 기본 점수
       gumPerPx: 0.1,                 // 잇몸 위 문지름 100px당 기분 감소 (점 방식은 0.2). 이빨 전체 방식은 잇몸에 닿기 쉬워서 낮춤
@@ -225,6 +227,7 @@ HG.Haptics = {
     golden: [12, 25, 12, 25, 24],    // 황금 플라그
     charge: 10,                      // 큰 덩어리 꾹 누르는 중
     big:    [30, 30, 60],            // 큰 덩어리 터짐
+    combo:  [14, 24, 14, 24, 14, 24, 40],   // 콤보(2개 이상 연속)
     treat:  [10, 20, 10, 20, 18],    // 간식 먹음
     gum:    22,                      // 잇몸 경고
     hot:    16,                      // 한 곳 과다 문지름 경고
@@ -259,6 +262,80 @@ HG.Haptics = {
       let t = 0;
       arr.forEach((d, i) => { if (i % 2 === 0) setTimeout(() => this._ios.click(), t); t += d; });
     }
+  }
+};
+
+</script>
+<script>
+// 이빨 하나를 깨끗하게 했을 때의 효과와 콤보. 3초 안에 다음 이빨을 또 깨끗하게 하면 콤보가 이어진다.
+// 숫자(제한 시간, 보너스)는 data/levels.js 의 coat.comboWindow / comboStep 에서 바꾼다.
+HG.Combo = {
+  NAMES: ['', '', 'DOUBLE!', 'TRIPLE!', 'QUAD!', 'PENTA!', 'HEXA!', 'SEPTA!', 'OCTA!'],
+  COLORS: ['#ffffff', '#fff2a0', '#ffb347', '#ff6fa5', '#b57bff', '#4ad7ff', '#6dff8a'],
+  SINGLE: ['반짝!', '뽀득!', '깨끗!', '번쩍!'],
+  create() { return { n: 0, t: 0, max: 0, fx: [] }; },
+  // 새로 깨끗해진 이빨 하나. 반환: { n, bonus, mood }
+  hit(cb, cfg, x, y, rnd, upper) {
+    cb.n = cb.t > 0 ? cb.n + 1 : 1; cb.t = cfg.comboWindow; cb.max = Math.max(cb.max, cb.n);
+    const n = cb.n, bonus = n >= 2 ? cfg.comboStep * (n - 1) : 0, mood = 3 + Math.min(12, 2 * (n - 1));
+    const col = this.COLORS[Math.min(n - 1, this.COLORS.length - 1)], big = Math.min(1, 0.4 + 0.12 * n);
+    const text = n === 1 ? this.SINGLE[Math.floor(rnd() * this.SINGLE.length)] : (this.NAMES[n] || ('x' + n + ' COMBO!'));
+    const px = Math.min(HG.config.W - 80, Math.max(80, x)), py = Math.min(560, Math.max(200, upper ? y + 80 : y - 50));   // 글자는 입 안쪽(혀 쪽)에 띄운다
+    cb.fx.push({ type: 'glow', x, y, age: 0, life: 0.55 + 0.05 * n, r: 38 + 7 * n, color: col });
+    cb.fx.push({ type: 'ring', x, y, age: 0, life: 0.5, r: 30 + 9 * n, color: col });
+    if (n >= 3) cb.fx.push({ type: 'ring', x, y, age: -0.12, life: 0.55, r: 48 + 11 * n, color: col });
+    const stars = 6 + 2 * n;
+    for (let i = 0; i < stars; i++) cb.fx.push({ type: 'star', x, y, age: 0, life: 0.6 + rnd() * 0.4, a: i / stars * 6.283 + rnd() * 0.5, v: 90 + rnd() * 120 + 12 * n, s: 6 + rnd() * 6 + n, rot: rnd() * 6, color: i % 2 ? col : '#ffffff' });
+    cb.fx.push({ type: 'text', x: px, y: py, age: 0, life: 1.1 + 0.05 * n, text, sub: '+' + (20 + bonus), size: 22 + 5 * n > 44 ? 44 : 22 + 5 * n, color: col, n });
+    return { n, bonus, mood, count: Math.round(10 + 8 * n * big) };
+  },
+  update(cb, dt) {
+    if (cb.t > 0) { cb.t -= dt; if (cb.t <= 0) { cb.t = 0; cb.n = 0; } }
+    for (const f of cb.fx) f.age += dt;
+    cb.fx = cb.fx.filter(f => f.age < f.life);
+  },
+  star(c, x, y, r, rot) {
+    c.save(); c.translate(x, y); c.rotate(rot); c.beginPath();
+    for (let i = 0; i < 8; i++) { const rr = i % 2 ? r * 0.28 : r, a = i / 8 * 6.283; c.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
+    c.closePath(); c.fill(); c.restore();
+  },
+  // 입 안 위에 그리는 효과
+  drawFx(c, cb) {
+    for (const f of cb.fx) {
+      if (f.age < 0) continue;
+      const k = f.age / f.life;
+      if (f.type === 'glow') {
+        const g = c.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * (0.6 + 0.6 * k));
+        g.addColorStop(0, 'rgba(255,255,255,' + (0.95 * (1 - k)) + ')'); g.addColorStop(0.4, f.color); g.addColorStop(1, 'rgba(255,255,255,0)');
+        c.save(); c.globalAlpha = Math.max(0, 0.9 * (1 - k)); c.fillStyle = g; c.beginPath(); c.arc(f.x, f.y, f.r * (0.6 + 0.6 * k), 0, 7); c.fill(); c.restore();
+      } else if (f.type === 'ring') {
+        c.save(); c.globalAlpha = Math.max(0, 1 - k); c.strokeStyle = f.color; c.lineWidth = 5 * (1 - k) + 1;
+        c.beginPath(); c.arc(f.x, f.y, f.r * (0.2 + 0.8 * Math.sqrt(k)), 0, 7); c.stroke(); c.restore();
+      } else if (f.type === 'star') {
+        const d = f.v * (1 - Math.pow(1 - k, 2)) * 0.9;
+        c.save(); c.globalAlpha = Math.max(0, 1 - k * k); c.fillStyle = f.color;
+        this.star(c, f.x + Math.cos(f.a) * d, f.y + Math.sin(f.a) * d - 14 * k, f.s * (1 - 0.5 * k), f.rot + k * 6); c.restore();
+      } else if (f.type === 'text') {
+        const pop = k < 0.15 ? 0.4 + 4 * k : k < 0.25 ? 1 + (0.25 - k) * 2 : 1, a = k > 0.75 ? 1 - (k - 0.75) * 4 : 1, rise = 40 * (1 - Math.pow(1 - k, 2));
+        c.save(); c.globalAlpha = Math.max(0, a); c.translate(f.x, f.y - rise); c.scale(pop, pop); c.textAlign = 'center';
+        c.font = '900 ' + f.size + 'px system-ui'; c.lineJoin = 'round'; c.lineWidth = 7; c.strokeStyle = '#5a2a6b'; c.strokeText(f.text, 0, 0);
+        c.fillStyle = f.n >= 5 ? this.COLORS[2 + Math.floor(f.age * 12) % 5] : f.color; c.fillText(f.text, 0, 0);
+        c.font = '900 ' + Math.round(f.size * 0.6) + 'px system-ui'; c.lineWidth = 5; c.strokeText(f.sub, 0, f.size * 0.75); c.fillStyle = '#fff'; c.fillText(f.sub, 0, f.size * 0.75);
+        c.restore();
+      }
+    }
+  },
+  // 화면 위쪽 콤보 표시: 남은 시간 막대
+  drawMeter(c, cb, windowSec) {
+    if (cb.n <= 0 || cb.t <= 0) return;
+    const W = HG.config.W, x = W / 2, y = 134, w = 150, col = this.COLORS[Math.min(cb.n - 1, this.COLORS.length - 1)];
+    c.save(); c.textAlign = 'center'; c.lineJoin = 'round';
+    c.font = '900 17px system-ui'; c.lineWidth = 5; c.strokeStyle = '#5a2a6b';
+    const label = cb.n === 1 ? windowSec + '초 안에 다음 이빨!' : 'COMBO x' + cb.n;
+    c.strokeText(label, x, y); c.fillStyle = col; c.fillText(label, x, y);
+    c.fillStyle = 'rgba(90,42,107,.35)'; c.beginPath(); c.roundRect(x - w / 2, y + 7, w, 8, 4); c.fill();
+    c.fillStyle = col; c.beginPath(); c.roundRect(x - w / 2, y + 7, Math.max(8, w * cb.t / windowSec), 8, 4); c.fill();
+    c.restore();
   }
 };
 
@@ -521,6 +598,12 @@ HG.Coat = {
     }
     return out;
   },
+  // 이빨 하나가 '반짝' 처리되면 남은 얼룩을 한 번에 지운다 (마무리 연출)
+  polish(co, ti) {
+    const { m, dirt } = co, { n, alpha, tooth } = m;
+    for (let i = 0; i < n; i++) if (tooth[i] === ti + 1 && dirt[i] > 0) { const v = dirt[i] * alpha[i] / 255; co.remain -= v; dirt[i] = 0; }
+    co.toothRem[ti] = 0; co.dirty = true;
+  },
   rebuild(co) {
     const { m, dirt } = co, { alpha, jaw, n } = m;
     for (let i = 0; i < n; i++) {
@@ -652,6 +735,7 @@ HG.Hud = {
     else if (m.hot) c.fillText('한 곳만 너무 오래! 헬띠가 아파해요', W / 2, 108);
     else if (m.gumFlash > 0) c.fillText('잇몸은 살살!', W / 2, 108);
     else if (m.pile >= (m.warnAt || HG.config.mood.pileWarn)) c.fillText('플라그가 쌓였어요! 헬띠가 짜증나요', W / 2, 108);
+    if (state.coat && state.combo && !state.over) HG.Combo.drawMeter(c, state.combo, state.coat.cfg.comboWindow);
     // 하단 정보
     c.fillStyle = '#4a2a55'; c.font = '16px system-ui';
     if (state.coat) c.fillText('반짝 이빨 ' + state.coat.cleanCount + '/' + state.coat.teethN + '   깨끗함 ' + Math.round((1 - HG.Coat.frac(state.coat)) * 100) + '%', W / 2, 595);
@@ -845,6 +929,7 @@ HG.Draw = {
       HG.Hud.hotspot(c, state.mood);
       if (state.treat.item) HG.Hud.treat(c, state.treat.item);
       HG.Particles.draw(c);
+      if (state.combo) HG.Combo.drawFx(c, state.combo);
       if (!state.over && HG.Input.down) this.brush(HG.Input.x, HG.Input.y);
       if (biting) HG.Bite.draw(c, state);
     }
@@ -865,7 +950,8 @@ HG.Draw = {
       c.fillText('점수 ' + Math.round(state.score), W / 2, 320);
       if (state.coat) c.fillText('반짝 이빨 ' + state.coat.cleanCount + '/' + state.coat.teethN + '   깨끗함 ' + Math.round((1 - HG.Coat.frac(state.coat)) * 100) + '%', W / 2, 355);
       else c.fillText('제거한 플라그 ' + state.removed + '개', W / 2, 355);
-      c.fillText('화면을 눌러 다시 하기', W / 2, 410);
+      if (state.combo && state.combo.max >= 2) c.fillText('최고 콤보 x' + state.combo.max, W / 2, 388);
+      c.fillText('화면을 눌러 다시 하기', W / 2, 435);
     }
     if (HG.config.debug) {
       c.fillStyle = '#000'; c.font = '12px monospace'; c.textAlign = 'left';
@@ -922,12 +1008,12 @@ HG.Intro = {
   HG.Input.init(canvas); HG.Draw.init(canvas); HG.Haptics.init();
 
   const state = HG.state = { phase: 'intro', introT: 0, score: 0, time: cfg.roundSeconds, over: false, reason: '', biteTime: 0, bite: null,
-    removed: 0, shake: 0, teeth: [], plaques: [], spawner: null, mood: null, treat: null, coat: null, level: null, sparkle: 0 };
+    removed: 0, shake: 0, teeth: [], plaques: [], spawner: null, mood: null, treat: null, coat: null, level: null, sparkle: 0, combo: null };
   function newRound() {
     const level = HG.levels[cfg.levelIndex];
     Object.assign(state, { phase: 'intro', introT: 0, score: 0, time: cfg.roundSeconds, over: false, reason: '', biteTime: 0, bite: null,
       removed: 0, shake: 0, teeth: HG.Teeth.build(level), plaques: [], spawner: HG.Spawner.create(level),
-      mood: HG.Mood.create(), treat: HG.Treat.create(), level, coat: null, sparkle: 0 });
+      mood: HG.Mood.create(), treat: HG.Treat.create(), level, coat: null, sparkle: 0, combo: HG.Combo.create() });
     if (level.mode === 'coat') state.coat = HG.Coat.create(level, state.teeth, state.spawner.rnd);
     HG.Spawner.fill(state.spawner, state.teeth, state.plaques, level.startPlaques);
     HG.Particles.list = [];
@@ -973,7 +1059,12 @@ HG.Intro = {
           const r = HG.Coat.erode(co, s.x0, s.y0, s.x1, s.y1); got += r.removed;
           for (const ti of r.clean) {                                  // 이빨 하나가 깨끗해짐
             const t = state.teeth[ti], p = HG.Teeth.toWorld(t, t.w / 2, t.h * 0.45);
-            state.score += 20; HG.Mood.gain(state.mood, 3); HG.Particles.burst(p.x, p.y, 14, '#fff6a8'); HG.Haptics.pulse('pop');
+            HG.Coat.polish(co, ti);                                         // 남은 얼룩을 말끔히
+            const h = HG.Combo.hit(state.combo, co.cfg, p.x, p.y, state.spawner.rnd, t.upper);
+            state.score += 20 + h.bonus; HG.Mood.gain(state.mood, h.mood);
+            HG.Particles.burst(p.x, p.y, h.count, '#fff6a8'); HG.Particles.burst(p.x, p.y, Math.round(h.count / 2), '#ffffff');
+            HG.Haptics.pulse(h.n >= 2 ? 'combo' : 'pop');
+            if (h.n >= 3) state.shake = Math.max(state.shake, 0.1 + 0.03 * Math.min(h.n, 6));
           }
         }
         if (got > 0) {
@@ -1005,6 +1096,7 @@ HG.Intro = {
     }
     if (state.over && state.shake > 0) state.shake -= dt;
     HG.Particles.update(dt);
+    if (state.combo) HG.Combo.update(state.combo, dt);
     HG.Input.endFrame(dt);
   }, () => HG.Draw.frame(state));
 })();
