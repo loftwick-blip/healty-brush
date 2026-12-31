@@ -30,6 +30,9 @@ HG.config = {
     hotThreshold: 400,     // 한 칸에서 이 거리(px) 넘게 문지르면 '아파해요'
     hotDecayPerSec: 60,    // 칸의 누적 문지름이 초당 줄어드는 양
     hotDrainPerSec: 8,     // 과하게 문지르는 동안 초당 감소
+    pileFree: 4,           // 이 정도까지는 플라그가 남아 있어도 괜찮음 (더러움 점수 기준)
+    pileDrainPerSec: 0.2,  // 더러움 점수가 pileFree를 넘은 만큼 곱해서 초당 감소
+    pileWarn: 1.0,         // 초당 이만큼 이상 닳으면 '플라그가 쌓였어요' 경고 표시
     treatGain: 25,         // 간식 먹으면 회복
     treatEvery: 10,        // 간식 등장 간격(초)
     treatLife: 5           // 간식이 남아 있는 시간(초)
@@ -119,12 +122,12 @@ HG.Input = {
 <script>
 // 플라그 종류 정의. 새 종류는 여기에 추가만 하면 된다 (draw.js에서 모양만 추가).
 // radius: 크기 범위, hp: 칫솔이 닿는 지점 수(깨끗하게 한 번 훑으면 약 7~9 소모. 14=약 2~3번, 60=약 7번, 24=약 3~4번), hold: 꾹 눌러야 하는 시간(초, 있으면 문지르기 무시),
-// life: 사라지기까지 시간(초, 있으면 제한시간 플라그), score: 제거 점수, mood: 제거 시 헬띠 기분 회복량
+// life: 사라지기까지 시간(초, 있으면 제한시간 플라그), score: 제거 점수, mood: 제거 시 헬띠 기분 회복량, dirt: 남아 있을 때 쌓이는 더러움 점수(많이 쌓이면 기분이 깎임. 황금은 0)
 HG.plaqueTypes = {
-  small:  { radius: [10, 14], hp: 14, score: 10, mood: 1.5,  color: '#e6c35c', edge: '#a8832a' },
-  hard:   { radius: [16, 21], hp: 60, score: 40, mood: 3,  color: '#a8742a', edge: '#5e3d10' },
-  big:    { radius: [26, 30], hp: 1, score: 100, mood: 6, color: '#8a5a2b', edge: '#4a2d0f', hold: 1.2 },
-  golden: { radius: [12, 15], hp: 24, score: 150, mood: 8, color: '#ffd84a', edge: '#c79a00', life: 3 }
+  small:  { radius: [10, 14], hp: 14, score: 10, mood: 1.5, dirt: 1,  color: '#e6c35c', edge: '#a8832a' },
+  hard:   { radius: [16, 21], hp: 60, score: 40, mood: 3, dirt: 1.5,  color: '#a8742a', edge: '#5e3d10' },
+  big:    { radius: [26, 30], hp: 1, score: 100, mood: 6, dirt: 2, color: '#8a5a2b', edge: '#4a2d0f', hold: 1.2 },
+  golden: { radius: [12, 15], hp: 24, score: 150, mood: 8, dirt: 0, color: '#ffd84a', edge: '#c79a00', life: 3 }
 };
 
 </script>
@@ -328,7 +331,7 @@ HG.Spawner = {
 <script>
 // M4: 헬띠 기분 게이지. 규칙만 담당 (그리기는 render/hud.js).
 HG.Mood = {
-  create() { return { value: HG.config.mood.start, heat: {}, hot: null, gumFlash: 0 }; },
+  create() { return { value: HG.config.mood.start, heat: {}, hot: null, gumFlash: 0, pile: 0 }; },
   // 잇몸 구역: 이빨 뿌리 곡선 바깥쪽이면서 입술 안쪽
   inGum(x, y) {
     const D = HG.dogTeeth;
@@ -350,9 +353,13 @@ HG.Mood = {
       m.heat[key] = (m.heat[key] || 0) + d;
     }
   },
-  update(m, dt) {
+  // 이빨에 남은 플라그의 더러움 점수 합 (많이 쌓일수록 헬띠가 짜증냄)
+  dirt(plaques) { let s = 0; for (const p of plaques) if (p.alive) s += p.def.dirt || 0; return s; },
+  update(m, dt, plaques) {
     const c = HG.config.mood;
     this.drain(m, c.baseDrain * dt);
+    m.pile = plaques ? Math.max(0, this.dirt(plaques) - c.pileFree) * c.pileDrainPerSec : 0;   // 초당 감소량
+    if (m.pile > 0) this.drain(m, m.pile * dt);
     m.hot = null;
     for (const k in m.heat) {
       m.heat[k] -= c.hotDecayPerSec * dt;
@@ -542,6 +549,7 @@ HG.Hud = {
     if (state.over) { /* 끝난 뒤에는 경고 숨김 */ }
     else if (m.hot) c.fillText('한 곳만 너무 오래! 헬띠가 아파해요', W / 2, 108);
     else if (m.gumFlash > 0) c.fillText('잇몸은 살살!', W / 2, 108);
+    else if (m.pile >= HG.config.mood.pileWarn) c.fillText('플라그가 쌓였어요! 헬띠가 짜증나요', W / 2, 108);
     // 하단 정보
     c.fillStyle = '#4a2a55'; c.font = '16px system-ui';
     c.fillText('플라그 ' + state.plaques.filter(p => p.alive).length + '개   제거 ' + state.removed + '개', W / 2, 595);
@@ -863,7 +871,7 @@ HG.Intro = {
       state.plaques = state.plaques.filter(p => p.alive);                      // 죽은 플라그 정리
       const ate = HG.Treat.update(state.treat, dt, state.spawner.rnd, HG.Input.down, HG.Input.x, HG.Input.y, HG.Input.taps);
       if (ate) { HG.Haptics.pulse('treat'); HG.Mood.gain(state.mood, cfg.mood.treatGain); HG.Particles.burst(ate.x, ate.y, 18, '#ff7aa8'); }
-      HG.Mood.update(state.mood, dt);
+      HG.Mood.update(state.mood, dt, state.plaques);
       // 진동: 문지르는 중, 꾹 누르는 중, 경고
       if (state.plaques.some(p => p.hit > 0 && !p.def.hold)) HG.Haptics.pulse('scrub');
       if (state.plaques.some(p => p.def.hold && p.charge > 0 && p.hit > 0)) HG.Haptics.pulse('charge');
