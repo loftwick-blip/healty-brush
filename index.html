@@ -34,7 +34,6 @@ HG.config = {
     treatEvery: 10,        // 간식 등장 간격(초)
     treatLife: 5           // 간식이 남아 있는 시간(초)
   },
-  gum: { upper: [90, 170], lower: [470, 550] },   // 잇몸 구역(y 범위). 이빨 잇몸선(dogteeth.js)과 맞춘다
   intro: { face: 1.2, open: 0.8, zoom: 0.9 },       // 시작 연출 시간(초): 얼굴 -> 입 벌림 -> 입속으로 확대
   haptics: true,           // 진동 켜기/끄기
   debug: new URLSearchParams(location.search).has('debug')
@@ -143,19 +142,28 @@ HG.levels = [
 
 </script>
 <script>
-// 강아지 이빨 배치와 종류. 위아래 턱에 각각 6개 (앞니, 송곳니, 작은어금니 3, 어금니).
-// w,h: 크기 / usable: 플라그가 생길 수 있는 깊이 비율 / taper: 끝으로 갈수록 좁아지는 정도
+// 강아지 이빨: 사진처럼 정면에서 입을 벌린 모습. 위아래 이빨이 U자(타원) 곡선을 따라 늘어서고,
+// 각 이빨은 입 중심을 향해 비스듬히 선다. 숫자는 여기서만 조정.
+// phi: 곡선 위 위치(도). 0 = 정중앙(앞니), 양옆으로 갈수록 송곳니, 작은어금니
 HG.dogTeethKinds = {
-  incisor:  { w: 36, h: 72,  usable: 0.70, taper: 0.25 },
-  canine:   { w: 50, h: 108, usable: 0.64, taper: 0.80 },
-  premolar: { w: 52, h: 88,  usable: 0.70, taper: 0.30 },
-  molar:    { w: 54, h: 72,  usable: 0.80, taper: 0.10 }
+  incisor:  { w: 36, h: 46, usable: 0.70, taper: 0.25 },
+  canine:   { w: 42, h: 80, usable: 0.62, taper: 0.80 },
+  premolar: { w: 36, h: 58, usable: 0.70, taper: 0.30 }
 };
 HG.dogTeeth = {
-  upperGumY: 170, lowerGumY: 470,    // 이빨이 시작되는 잇몸선 y
-  gap: 2,
-  upper: ['incisor', 'canine', 'premolar', 'premolar', 'premolar', 'molar'],
-  lower: ['molar', 'premolar', 'premolar', 'premolar', 'canine', 'incisor']
+  cx: 180, cy: 320,          // 입 중심
+  rx: 150, ry: 150,          // 이빨 뿌리(잇몸선) 곡선 반지름
+  lipRx: 172, lipRy: 230,    // 입술(입 가장자리) 타원 반지름
+  upper: [
+    { kind: 'premolar', phi: -78 }, { kind: 'premolar', phi: -62 }, { kind: 'canine', phi: -45 },
+    { kind: 'incisor', phi: -26 }, { kind: 'incisor', phi: -8 }, { kind: 'incisor', phi: 8 }, { kind: 'incisor', phi: 26 },
+    { kind: 'canine', phi: 45 }, { kind: 'premolar', phi: 62 }, { kind: 'premolar', phi: 78 }
+  ],
+  lower: [
+    { kind: 'premolar', phi: -78 }, { kind: 'premolar', phi: -62 }, { kind: 'canine', phi: -45 },
+    { kind: 'incisor', phi: -26 }, { kind: 'incisor', phi: -8 }, { kind: 'incisor', phi: 8 }, { kind: 'incisor', phi: 26 },
+    { kind: 'canine', phi: 45 }, { kind: 'premolar', phi: 62 }, { kind: 'premolar', phi: 78 }
+  ]
 };
 
 </script>
@@ -235,20 +243,26 @@ HG.Haptics = {
 </script>
 <script>
 // 이빨 배치만 담당. (플라그 생성은 spawner.js)
+// 각 이빨: gx,gy = 잇몸선 위 뿌리 위치, theta = 입 중심을 향하는 회전, w,h = 크기
 HG.Teeth = {
   build() {
     const D = HG.dogTeeth, K = HG.dogTeethKinds, teeth = [];
     for (const upper of [true, false]) {
-      const kinds = upper ? D.upper : D.lower;
-      const total = kinds.reduce((s, k) => s + K[k].w, 0) + D.gap * (kinds.length - 1);
-      let x = (HG.config.W - total) / 2;
-      for (const kind of kinds) {
-        const def = K[kind];
-        teeth.push({ kind, def, upper, x, w: def.w, h: def.h, gumY: upper ? D.upperGumY : D.lowerGumY });
-        x += def.w + D.gap;
+      for (const s of (upper ? D.upper : D.lower)) {
+        const def = K[s.kind], phi = s.phi * Math.PI / 180;
+        const gx = D.cx + D.rx * Math.sin(phi);
+        const gy = upper ? D.cy - D.ry * Math.cos(phi) : D.cy + D.ry * Math.cos(phi);
+        const dx = D.cx - gx, dy = D.cy - gy, len = Math.hypot(dx, dy);
+        const theta = Math.atan2(-dx / len, dy / len);   // 로컬 +y(뿌리에서 끝 방향)가 입 중심을 향하게
+        teeth.push({ kind: s.kind, def, upper, gx, gy, theta, w: def.w, h: def.h });
       }
     }
     return teeth;
+  },
+  // 이빨 로컬 좌표(lx: 0..w, ly: 뿌리에서 끝 방향 깊이)를 화면 좌표로 변환
+  toWorld(t, lx, ly) {
+    const x = lx - t.w / 2, c = Math.cos(t.theta), s = Math.sin(t.theta);
+    return { x: t.gx + x * c - ly * s, y: t.gy + x * s + ly * c };
   }
 };
 
@@ -266,20 +280,27 @@ HG.Spawner = {
     for (const k in w) { r -= w[k]; if (r <= 0) return k; }
     return 'small';
   },
+  // 이빨을 면적에 비례해 고른다 (큰 이빨에 플라그가 더 많이 생김)
+  pickTooth(sp, teeth) {
+    let total = 0; for (const t of teeth) total += t.w * t.h * t.def.usable;
+    let r = sp.rnd() * total;
+    for (const t of teeth) { r -= t.w * t.h * t.def.usable; if (r <= 0) return t; }
+    return teeth[0];
+  },
   // 플라그 1개 생성 시도. 이빨 모양(끝으로 갈수록 좁아짐) 안쪽에만 놓는다. 자리가 없으면 null.
   spawnOne(sp, teeth, plaques) {
     const type = this.pickType(sp), def = HG.plaqueTypes[type];
     const r0 = def.radius[0] + sp.rnd() * (def.radius[1] - def.radius[0]);
-    for (let tries = 0; tries < 25; tries++) {
-      const t = teeth[Math.floor(sp.rnd() * teeth.length)];
-      const r = Math.min(r0, t.w * 0.5);                       // 작은 이빨엔 작은 플라그
+    for (let tries = 0; tries < 30; tries++) {
+      const t = this.pickTooth(sp, teeth);
+      const r = Math.min(r0, t.w * 0.5);                        // 작은 이빨엔 작은 플라그
       const maxY = t.h * t.def.usable;
       if (maxY < r * 1.4) continue;
-      const ly = r * 0.7 + sp.rnd() * (maxY - r * 0.7);         // 잇몸선에서 아래(또는 위)로 깊이
+      const ly = r * 0.7 + sp.rnd() * (maxY - r * 0.7);         // 잇몸선에서 끝 방향 깊이
       const half = (t.w / 2) * (1 - t.def.taper * ly / t.h) - r * 0.55;
       if (half < 0) continue;
       const lx = t.w / 2 + (sp.rnd() * 2 - 1) * half;
-      const x = t.x + lx, y = t.upper ? t.gumY + ly : t.gumY - ly;
+      const pos = HG.Teeth.toWorld(t, lx, ly), x = pos.x, y = pos.y;
       if (plaques.some(p => p.alive && Math.hypot(p.x - x, p.y - y) < (p.r0 + r) * 0.9)) continue;
       const p = { type, def, x, y, r0: r, hp: def.hp, maxHp: def.hp, alive: true, hit: 0, charge: 0,
                   life: def.life || 0, maxLife: def.life || 0, upper: t.upper };
@@ -306,9 +327,12 @@ HG.Spawner = {
 // M4: 헬띠 기분 게이지. 규칙만 담당 (그리기는 render/hud.js).
 HG.Mood = {
   create() { return { value: HG.config.mood.start, heat: {}, hot: null, gumFlash: 0 }; },
-  inGum(y) {
-    const g = HG.config.gum;
-    return (y > g.upper[0] && y < g.upper[1]) || (y > g.lower[0] && y < g.lower[1]);
+  // 잇몸 구역: 이빨 뿌리 곡선 바깥쪽이면서 입술 안쪽
+  inGum(x, y) {
+    const D = HG.dogTeeth;
+    const arch = Math.hypot((x - D.cx) / D.rx, (y - D.cy) / D.ry);
+    const lip = Math.hypot((x - D.cx) / D.lipRx, (y - D.cy) / D.lipRy);
+    return arch > 0.98 && lip < 1;
   },
   gain(m, amount) { m.value = Math.min(HG.config.mood.start, m.value + amount); },
   drain(m, amount) { m.value = Math.max(0, m.value - amount); },
@@ -317,7 +341,7 @@ HG.Mood = {
     const c = HG.config.mood;
     for (const s of segments) {
       const d = Math.hypot(s.x1 - s.x0, s.y1 - s.y0);
-      if (this.inGum(s.y1)) { this.drain(m, d * c.gumDrainPerPx); m.gumFlash = 0.4; }
+      if (this.inGum(s.x1, s.y1)) { this.drain(m, d * c.gumDrainPerPx); m.gumFlash = 0.4; }
       const key = Math.floor(s.x1 / c.hotCell) + ',' + Math.floor(s.y1 / c.hotCell);
       m.heat[key] = (m.heat[key] || 0) + d;
     }
@@ -556,25 +580,19 @@ HG.Draw = {
   },
   tooth(t) {
     const c = this.ctx;
-    c.save(); c.translate(t.x, t.gumY); c.scale(1, t.upper ? 1 : -1);
+    c.save(); c.translate(t.gx, t.gy); c.rotate(t.theta); c.translate(-t.w / 2, 0);
     this.toothPath(c, t.kind, t.w, t.h);
-    c.fillStyle = '#fffdf6'; c.strokeStyle = '#d9ccb0'; c.lineWidth = 3; c.lineJoin = 'round'; c.lineCap = 'round';
+    c.fillStyle = '#fffdf6'; c.strokeStyle = '#d9ccb0'; c.lineWidth = 2.5; c.lineJoin = 'round'; c.lineCap = 'round';
     c.fill(); c.stroke();
     c.strokeStyle = 'rgba(255,255,255,.9)'; c.lineWidth = 3; c.beginPath();   // 윤기
-    c.moveTo(t.w * 0.22, t.h * 0.12); c.lineTo(t.w * 0.2, t.h * 0.38); c.stroke();
+    c.moveTo(t.w * 0.25, t.h * 0.12); c.lineTo(t.w * 0.22, t.h * 0.36); c.stroke();
     c.restore();
-  },
-  gum(upper) {
-    const c = this.ctx, D = HG.dogTeeth;
-    c.fillStyle = '#ff8fae';
-    if (upper) { c.beginPath(); c.roundRect(6, 90, 348, D.upperGumY - 90, [40, 40, 0, 0]); c.fill(); }
-    else { c.beginPath(); c.roundRect(6, D.lowerGumY, 348, 550 - D.lowerGumY, [0, 0, 40, 40]); c.fill(); }
   },
   gumBumps(teeth, upper) {   // 이빨 뿌리를 덮는 잇몸 둥근 선
     const c = this.ctx;
     c.fillStyle = '#ff8fae'; c.strokeStyle = '#e8708f'; c.lineWidth = 2;
     for (const t of teeth) if (t.upper === upper) {
-      c.beginPath(); c.ellipse(t.x + t.w / 2, t.gumY, t.w / 2 + 3, 10, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.beginPath(); c.ellipse(t.gx, t.gy, t.w / 2 + 3, 9, t.theta, 0, Math.PI * 2); c.fill(); c.stroke();
     }
   },
   plaque(p) {
@@ -619,22 +637,23 @@ HG.Draw = {
     c.globalAlpha = alpha;
     if (state.shake > 0) c.translate((Math.random() - 0.5) * 8 * state.shake / 0.25, (Math.random() - 0.5) * 8 * state.shake / 0.25);
     c.fillStyle = '#ffd9e6'; c.fillRect(-10, -10, W + 20, H + 20);
-    // 입 안(어두운 붉은색) + 혀
-    c.fillStyle = '#7a2342'; c.beginPath(); c.roundRect(6, 90, W - 12, 460, 40); c.fill();
-    c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(W / 2, 440, 125, 85, 0, 0, Math.PI * 2); c.fill();
-    c.strokeStyle = '#e8588a'; c.lineWidth = 3; c.beginPath(); c.moveTo(W / 2, 372); c.lineTo(W / 2, 430); c.stroke();
-    const off = (1 - open) * 80;
+    // 흰 털 + 입(분홍 잇몸 바탕) + 어두운 입 안 + 혀
+    const D = HG.dogTeeth;
+    c.fillStyle = '#fffaf0'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx + 8, D.lipRy + 10, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ff8fae'; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx, D.lipRy, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#7a2342'; c.beginPath(); c.ellipse(D.cx, D.cy, D.rx, D.ry, 0, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(D.cx, D.cy + 28, 92, 70, 0, 0, Math.PI * 2); c.fill();
+    c.strokeStyle = '#e8588a'; c.lineWidth = 3; c.beginPath(); c.moveTo(D.cx, D.cy - 18); c.lineTo(D.cx, D.cy + 52); c.stroke();
+    const off = (1 - open) * 70;
     for (const upper of [true, false]) {
       c.save(); c.translate(0, upper ? -off : off);
-      this.gum(upper);
-      for (const t of state.teeth) if (t.upper === upper) this.tooth(t);
       this.gumBumps(state.teeth, upper);
+      for (const t of state.teeth) if (t.upper === upper) this.tooth(t);
       for (const p of state.plaques) if (p.alive && p.upper === upper) this.plaque(p);
       c.restore();
     }
-    // 입술(크림색 테두리)
-    c.strokeStyle = '#f6ead8'; c.lineWidth = 10; c.beginPath(); c.roundRect(6, 90, W - 12, 460, 40); c.stroke();
-    c.strokeStyle = '#d8c3a0'; c.lineWidth = 2; c.beginPath(); c.roundRect(1, 85, W - 2, 470, 44); c.stroke();
+    // 입술(어두운 테두리)
+    c.strokeStyle = '#2b1b1f'; c.lineWidth = 11; c.beginPath(); c.ellipse(D.cx, D.cy, D.lipRx, D.lipRy, 0, 0, Math.PI * 2); c.stroke();
     if (open >= 1) {
       HG.Hud.hotspot(c, state.mood);
       if (state.treat.item) HG.Hud.treat(c, state.treat.item);
