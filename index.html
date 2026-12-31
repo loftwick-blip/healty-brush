@@ -25,7 +25,7 @@ HG.config = {
   mood: {                  // 헬띠 기분 게이지 (0이 되면 손을 물고 끝)
     start: 100,
     baseDrain: 0.5,        // 초당 자연 감소 (헬띠가 지루해함)
-    gumDrainPerPx: 0.05,   // 잇몸 위에서 칫솔이 움직인 거리(px)당 감소
+    gumDrainPerPx: 0.2,    // 잇몸 위에서 칫솔이 움직인 거리(px)당 감소 (100px 문지르면 20 감소)
     hotCell: 40,           // '한 곳만 오래 문지름' 판정 칸 크기(px)
     hotThreshold: 400,     // 한 칸에서 이 거리(px) 넘게 문지르면 '아파해요'
     hotDecayPerSec: 60,    // 칸의 누적 문지름이 초당 줄어드는 양
@@ -118,13 +118,13 @@ HG.Input = {
 </script>
 <script>
 // 플라그 종류 정의. 새 종류는 여기에 추가만 하면 된다 (draw.js에서 모양만 추가).
-// radius: 크기 범위, hp: 칫솔이 닿는 지점 수(한 번 훑으면 약 8~10 소모. 28이면 약 3번 훑기), hold: 꾹 눌러야 하는 시간(초, 있으면 문지르기 무시),
+// radius: 크기 범위, hp: 칫솔이 닿는 지점 수(깨끗하게 한 번 훑으면 약 7~9 소모. 14=약 2~3번, 60=약 7번, 24=약 3~4번), hold: 꾹 눌러야 하는 시간(초, 있으면 문지르기 무시),
 // life: 사라지기까지 시간(초, 있으면 제한시간 플라그), score: 제거 점수, mood: 제거 시 헬띠 기분 회복량
 HG.plaqueTypes = {
-  small:  { radius: [10, 14], hp: 1, score: 10, mood: 1.5,  color: '#e6c35c', edge: '#a8832a' },
-  hard:   { radius: [16, 21], hp: 28, score: 40, mood: 3,  color: '#a8742a', edge: '#5e3d10' },
-  big:    { radius: [26, 30], hp: 1, score: 100, mood: 6, color: '#8a5a2b', edge: '#4a2d0f', hold: 0.8 },
-  golden: { radius: [12, 15], hp: 2, score: 150, mood: 8, color: '#ffd84a', edge: '#c79a00', life: 3 }
+  small:  { radius: [10, 14], hp: 14, score: 10, mood: 1.5,  color: '#e6c35c', edge: '#a8832a' },
+  hard:   { radius: [16, 21], hp: 60, score: 40, mood: 3,  color: '#a8742a', edge: '#5e3d10' },
+  big:    { radius: [26, 30], hp: 1, score: 100, mood: 6, color: '#8a5a2b', edge: '#4a2d0f', hold: 1.2 },
+  golden: { radius: [12, 15], hp: 24, score: 150, mood: 8, color: '#ffd84a', edge: '#c79a00', life: 3 }
 };
 
 </script>
