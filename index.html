@@ -19,7 +19,7 @@
 window.HG = window.HG || {};
 HG.config = {
   W: 360, H: 640,          // 논리 해상도 (화면 크기와 무관)
-  roundSeconds: 60,
+  roundSeconds: 30,
   brushRadius: 20,         // 칫솔 닿는 반경
   brushDamage: 1.0,        // 한 지점 통과당 치석 체력 감소 (클수록 잘 지워짐)
   mood: {                  // 헬띠 기분 게이지 (0이 되면 손을 물고 끝)
@@ -31,10 +31,10 @@ HG.config = {
     hotDecayPerSec: 60,    // 칸의 누적 문지름이 초당 줄어드는 양
     hotDrainPerSec: 8,     // 과하게 문지르는 동안 초당 감소
     pileFree: 4,           // 이 정도까지는 플라그가 남아 있어도 괜찮음 (더러움 점수 기준)
-    pileDrainPerSec: 0.2,  // 더러움 점수가 pileFree를 넘은 만큼 곱해서 초당 감소
+    pileDrainPerSec: 0.4,  // 더러움 점수가 pileFree를 넘은 만큼 곱해서 초당 감소
     pileWarn: 1.0,         // 초당 이만큼 이상 닳으면 '플라그가 쌓였어요' 경고 표시
     treatGain: 25,         // 간식 먹으면 회복
-    treatEvery: 10,        // 간식 등장 간격(초)
+    treatEvery: 8,         // 간식 등장 간격(초)
     treatLife: 5           // 간식이 남아 있는 시간(초)
   },
   intro: { face: 1.2, open: 0.8, zoom: 0.9 },       // 시작 연출 시간(초): 얼굴 -> 입 벌림 -> 입속으로 확대
