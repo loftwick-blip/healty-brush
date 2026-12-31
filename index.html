@@ -35,6 +35,7 @@ HG.config = {
     treatLife: 5           // 간식이 남아 있는 시간(초)
   },
   gum: { upper: [90, 150], lower: [490, 550] },   // 잇몸 구역(y 범위)
+  haptics: true,           // 진동 켜기/끄기
   debug: new URLSearchParams(location.search).has('debug')
 };
 
@@ -163,6 +164,54 @@ HG.Particles = {
       ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
     }
     ctx.globalAlpha = 1;
+  }
+};
+
+</script>
+<script>
+// 진동(햅틱). 안드로이드는 navigator.vibrate, 아이폰은 사파리의 switch 입력 햅틱 트릭(실험적, 기기 설정에 따라 안 될 수 있음).
+// 패턴 단위는 ms: [진동, 쉼, 진동, ...]
+HG.Haptics = {
+  patterns: {
+    scrub:  8,                       // 플라그 위를 문지르는 중
+    pop:    [14],                    // 작은/단단한 플라그 제거
+    golden: [12, 25, 12, 25, 24],    // 황금 플라그
+    charge: 10,                      // 큰 덩어리 꾹 누르는 중
+    big:    [30, 30, 60],            // 큰 덩어리 터짐
+    treat:  [10, 20, 10, 20, 18],    // 간식 먹음
+    gum:    22,                      // 잇몸 경고
+    hot:    16,                      // 한 곳 과다 문지름 경고
+    bite:   [90, 40, 140, 40, 220]   // 물림
+  },
+  minGap: { scrub: 70, charge: 90, gum: 160, hot: 160 },   // 같은 종류 최소 간격(ms)
+  _last: {}, _enabled: true, _vib: false, _ios: null,
+  init() {
+    this._enabled = HG.config.haptics !== false;
+    this._vib = typeof navigator.vibrate === 'function';
+    if (!this._vib) {   // 아이폰 사파리 등: switch 햅틱 트릭
+      const label = document.createElement('label');
+      label.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;opacity:0.01;overflow:hidden;pointer-events:none';
+      const input = document.createElement('input');
+      input.type = 'checkbox'; input.setAttribute('switch', '');
+      label.appendChild(input); document.body.appendChild(label);
+      this._ios = label;
+    }
+  },
+  setEnabled(on) { this._enabled = !!on; },
+  isEnabled() { return this._enabled; },
+  pulse(name) {
+    if (!this._enabled) return;
+    const now = performance.now(), gap = this.minGap[name] || 0;
+    if (gap && now - (this._last[name] || -1e9) < gap) return;
+    this._last[name] = now;
+    const p = this.patterns[name];
+    if (!p) return;
+    if (this._vib) { navigator.vibrate(p); return; }
+    if (this._ios) {   // 진동 구간 시작 시각마다 한 번씩 톡
+      const arr = Array.isArray(p) ? p : [p];
+      let t = 0;
+      arr.forEach((d, i) => { if (i % 2 === 0) setTimeout(() => this._ios.click(), t); t += d; });
+    }
   }
 };
 
@@ -534,7 +583,7 @@ HG.Draw = {
     canvas.getContext('2d').setTransform(dpr, 0, 0, dpr, 0, 0);
   }
   addEventListener('resize', fit); fit();
-  HG.Input.init(canvas); HG.Draw.init(canvas);
+  HG.Input.init(canvas); HG.Draw.init(canvas); HG.Haptics.init();
 
   const state = HG.state = { score: 0, time: cfg.roundSeconds, over: false, reason: '', biteTime: 0, bite: null,
     removed: 0, shake: 0, teeth: [], plaques: [], spawner: null, mood: null, treat: null };
@@ -553,12 +602,14 @@ HG.Draw = {
     HG.Mood.gain(state.mood, p.def.mood || 0);
     HG.Particles.burst(p.x, p.y, big ? 30 : 12, p.def.color);
     if (big) state.shake = 0.25;
+    HG.Haptics.pulse(big ? 'big' : p.type === 'golden' ? 'golden' : 'pop');
   }
   function endRound(reason) {
     state.over = true; state.reason = reason; state.biteTime = 0;
     if (reason === 'bite') {
       state.bite = { x: HG.Input.down ? HG.Input.x : 180, y: HG.Input.down ? HG.Input.y : 320 };
       state.shake = 0.4;
+      HG.Haptics.pulse('bite');
       HG.Particles.burst(state.bite.x, state.bite.y, 24, '#ffe14a');
     }
   }
@@ -581,8 +632,13 @@ HG.Draw = {
       }
       state.plaques = state.plaques.filter(p => p.alive);                      // 죽은 플라그 정리
       const ate = HG.Treat.update(state.treat, dt, state.spawner.rnd, HG.Input.down, HG.Input.x, HG.Input.y, HG.Input.taps);
-      if (ate) { HG.Mood.gain(state.mood, cfg.mood.treatGain); HG.Particles.burst(ate.x, ate.y, 18, '#ff7aa8'); }
+      if (ate) { HG.Haptics.pulse('treat'); HG.Mood.gain(state.mood, cfg.mood.treatGain); HG.Particles.burst(ate.x, ate.y, 18, '#ff7aa8'); }
       HG.Mood.update(state.mood, dt);
+      // 진동: 문지르는 중, 꾹 누르는 중, 경고
+      if (state.plaques.some(p => p.hit > 0 && !p.def.hold)) HG.Haptics.pulse('scrub');
+      if (state.plaques.some(p => p.def.hold && p.charge > 0 && p.hit > 0)) HG.Haptics.pulse('charge');
+      if (state.mood.gumFlash > 0) HG.Haptics.pulse('gum');
+      if (state.mood.hot) HG.Haptics.pulse('hot');
       if (state.shake > 0) state.shake -= dt;
       if (HG.Mood.isEmpty(state.mood)) endRound('bite');
       else if (state.time <= 0) { state.time = 0; endRound('time'); }
