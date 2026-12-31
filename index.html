@@ -435,34 +435,78 @@ HG.Brush = {
 <script>
 // 화면 위 정보(HUD)와 헬띠 얼굴, 간식, 경고 표시.
 HG.Hud = {
+  // 헬띠 얼굴 (사진 기준: 하얀 복슬 털, 둥근 머리, 처진 귀, 갈색 눈, 갈색빛 분홍 코, 크림색 주둥이, 두건)
+  // stage: 0 행복 1 보통 2 짜증 3 화남 / mo: 입 벌림 0~1 (시작 연출)
   face(c, cx, cy, r, stage, mo) {
     mo = mo || 0;
-    c.save(); c.translate(cx, cy);
-    c.fillStyle = '#f6ead8'; c.strokeStyle = '#b89c7a'; c.lineWidth = 2;
-    for (const s of [-1, 1]) { c.beginPath(); c.ellipse(s * r * 0.95, r * 0.1, r * 0.35, r * 0.6, s * 0.2, 0, Math.PI * 2); c.fill(); c.stroke(); }
-    c.fillStyle = '#fffaf0'; c.beginPath(); c.arc(0, 0, r, 0, Math.PI * 2); c.fill(); c.stroke();
-    c.fillStyle = '#3a2a22';
-    c.beginPath(); c.arc(-r * 0.38, -r * 0.1, r * 0.11, 0, 7); c.arc(r * 0.38, -r * 0.1, r * 0.11, 0, 7); c.fill();
-    c.fillStyle = '#8a5a4a'; c.beginPath(); c.ellipse(0, r * 0.2, r * 0.18, r * 0.13, 0, 0, 7); c.fill();
-    if (mo > 0.02) {                       // 입 벌림 (시작 연출용)
-      c.fillStyle = '#7a2342'; c.beginPath(); c.ellipse(0, r * 0.52, r * (0.12 + 0.3 * mo), r * 0.5 * mo, 0, 0, 7); c.fill();
-      c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(0, r * (0.52 + 0.28 * mo), r * (0.1 + 0.2 * mo), r * 0.2 * mo, 0, 0, 7); c.fill();
-      c.fillStyle = '#fff'; c.strokeStyle = '#b89c7a'; c.lineWidth = 1.5;
-      for (const s of [-1, 1]) { const fx = s * r * (0.1 + 0.26 * mo); c.beginPath(); c.moveTo(fx - r * 0.06, r * 0.52 - r * 0.46 * mo * 0.9); c.lineTo(fx + r * 0.06, r * 0.52 - r * 0.46 * mo * 0.9); c.lineTo(fx, r * 0.52 - r * 0.46 * mo * 0.9 + r * 0.16 * mo); c.closePath(); c.fill(); c.stroke(); }
+    const lw = Math.max(1, r * 0.035);
+    c.save(); c.translate(cx, cy); c.lineJoin = 'round'; c.lineCap = 'round';
+    const ink = '#d6c9b2', cream = '#fffdf8', muzzle = '#f6ead2', dark = '#3b2a22';
+    // 처진 귀 (머리 뒤)
+    for (const s of [-1, 1]) {
+      c.save(); c.translate(s * r * 0.9, r * 0.12); c.rotate(s * 0.18);
+      c.fillStyle = '#f8efdc'; c.strokeStyle = ink; c.lineWidth = lw;
+      c.beginPath(); c.ellipse(0, r * 0.22, r * 0.3, r * 0.58, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+      c.restore();
     }
-    c.strokeStyle = '#3a2a22'; c.lineWidth = 2; c.beginPath();
-    if (mo > 0.02) { /* 입을 벌렸으니 입선은 생략 */ }
-    else if (stage === 0) c.arc(0, r * 0.3, r * 0.22, 0.15 * Math.PI, 0.85 * Math.PI);
-    else if (stage === 1) { c.moveTo(-r * 0.2, r * 0.5); c.lineTo(r * 0.2, r * 0.5); }
-    else c.arc(0, r * 0.72, r * 0.2, 1.15 * Math.PI, 1.85 * Math.PI);
-    c.stroke();
-    if (stage >= 2) {   // 짜증/화남: 눈썹
-      c.beginPath();
-      c.moveTo(-r * 0.6, -r * 0.42 - (stage === 3 ? 0 : 3)); c.lineTo(-r * 0.2, -r * 0.3);
-      c.moveTo(r * 0.6, -r * 0.42 - (stage === 3 ? 0 : 3)); c.lineTo(r * 0.2, -r * 0.3);
+    // 두건 (턱 아래로 삼각형이 보임)
+    c.fillStyle = '#ffffff'; c.strokeStyle = ink; c.lineWidth = lw;
+    c.beginPath(); c.moveTo(-r * 0.62, r * 0.72); c.lineTo(r * 0.62, r * 0.72); c.lineTo(0, r * 1.5); c.closePath(); c.fill(); c.stroke();
+    const dots = [[-0.25, 1.0, '#e84a5f'], [0.2, 1.05, '#3fae6a'], [0, 1.25, '#e84a5f'], [-0.3, 0.86, '#3fae6a'], [0.32, 0.88, '#e84a5f']];
+    for (const [dx, dy, col] of dots) { c.fillStyle = col; c.beginPath(); c.arc(dx * r, dy * r, r * 0.045, 0, 7); c.fill(); }
+    // 복슬복슬 머리: 가장자리에 작은 원을 둘러 털 느낌
+    const N = 26, hx = r * 0.98, hy = r * 0.92, tuft = r * 0.13;
+    const pts = []; for (let i = 0; i < N; i++) { const t = i / N * Math.PI * 2; pts.push([Math.cos(t) * hx, Math.sin(t) * hy - r * 0.02]); }
+    c.fillStyle = cream; c.strokeStyle = ink; c.lineWidth = lw;
+    c.beginPath(); c.ellipse(0, -r * 0.02, hx, hy, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+    for (const [x, y] of pts) { c.beginPath(); c.arc(x * 0.97, y * 0.97, tuft, 0, 7); c.stroke(); }
+    c.beginPath(); c.ellipse(0, -r * 0.02, hx, hy, 0, 0, Math.PI * 2); c.fill();
+    for (const [x, y] of pts) { c.beginPath(); c.arc(x * 0.97, y * 0.97, tuft - lw * 0.6, 0, 7); c.fill(); }
+    // 머리 윗부분 털 결
+    c.strokeStyle = 'rgba(214,201,178,.7)'; c.lineWidth = lw * 0.8; c.beginPath();
+    c.moveTo(-r * 0.3, -r * 0.78); c.quadraticCurveTo(-r * 0.2, -r * 0.62, -r * 0.1, -r * 0.74);
+    c.moveTo(r * 0.12, -r * 0.8); c.quadraticCurveTo(r * 0.24, -r * 0.64, r * 0.34, -r * 0.76); c.stroke();
+    // 주둥이 (크림색)
+    c.fillStyle = muzzle; c.beginPath(); c.ellipse(0, r * 0.3, r * 0.5, r * 0.38, 0, 0, Math.PI * 2); c.fill();
+    // 눈 (갈색, 하이라이트)
+    for (const s of [-1, 1]) {
+      c.fillStyle = dark; c.beginPath(); c.ellipse(s * r * 0.37, -r * 0.1, r * 0.115, r * (stage === 3 ? 0.09 : 0.125), 0, 0, 7); c.fill();
+      c.fillStyle = '#7a5642'; c.beginPath(); c.arc(s * r * 0.37, -r * 0.06, r * 0.05, 0, 7); c.fill();
+      c.fillStyle = '#fff'; c.beginPath(); c.arc(s * r * 0.37 + r * 0.04, -r * 0.15, r * 0.04, 0, 7); c.fill();
+    }
+    // 눈썹 (짜증, 화남)
+    if (stage >= 2) {
+      c.strokeStyle = dark; c.lineWidth = lw * 1.3; c.beginPath();
+      const up = stage === 3 ? 0 : r * 0.05;
+      c.moveTo(-r * 0.6, -r * 0.36 - up); c.lineTo(-r * 0.2, -r * 0.26);
+      c.moveTo(r * 0.6, -r * 0.36 - up); c.lineTo(r * 0.2, -r * 0.26); c.stroke();
+    }
+    // 입
+    const mY = r * 0.44;
+    if (mo > 0.02) {                         // 입 벌림: 위쪽 가장자리는 코 아래(0.34r)에 고정, 아래로 열림
+      const top = r * 0.34, ry = r * 0.27 * mo, rx = r * (0.1 + 0.24 * mo), cyM = top + ry;
+      c.fillStyle = '#7a2342'; c.beginPath(); c.ellipse(0, cyM, rx, ry, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#ff7aa0'; c.beginPath(); c.ellipse(0, cyM + ry * 0.45, rx * 0.65, ry * 0.5, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#fff'; c.strokeStyle = ink; c.lineWidth = lw * 0.7;
+      for (const s of [-1, 1]) {
+        const fx = s * rx * 0.62;
+        c.beginPath(); c.moveTo(fx - r * 0.05, top + ry * 0.15); c.lineTo(fx + r * 0.05, top + ry * 0.15); c.lineTo(fx, top + ry * 0.15 + r * 0.13 * mo); c.closePath(); c.fill(); c.stroke();
+      }
+    } else {
+      c.strokeStyle = dark; c.lineWidth = lw * 1.2; c.beginPath();
+      c.moveTo(0, r * 0.22); c.lineTo(0, r * 0.36);                       // 코에서 입으로 내려오는 선
+      if (stage === 0) { c.moveTo(-r * 0.2, r * 0.4); c.quadraticCurveTo(-r * 0.1, r * 0.54, 0, r * 0.36); c.quadraticCurveTo(r * 0.1, r * 0.54, r * 0.2, r * 0.4); }
+      else if (stage === 1) { c.moveTo(-r * 0.16, r * 0.44); c.quadraticCurveTo(-r * 0.08, r * 0.48, 0, r * 0.38); c.quadraticCurveTo(r * 0.08, r * 0.48, r * 0.16, r * 0.44); }
+      else { c.moveTo(-r * 0.18, r * 0.5); c.quadraticCurveTo(-r * 0.08, r * 0.38, 0, r * 0.4); c.quadraticCurveTo(r * 0.08, r * 0.38, r * 0.18, r * 0.5); }
       c.stroke();
+      if (stage === 0) { c.fillStyle = '#ff8fae'; c.beginPath(); c.ellipse(0, r * 0.52, r * 0.07, r * 0.06, 0, 0, Math.PI); c.fill(); }   // 살짝 내민 혀
     }
-    if (stage === 3) { c.fillStyle = 'rgba(255,60,60,.35)'; c.beginPath(); c.arc(0, 0, r, 0, 7); c.fill(); }
+    // 코 (갈색빛 분홍, 둥근 역삼각형)
+    c.fillStyle = '#9a6b5d'; c.strokeStyle = '#6e4a3f'; c.lineWidth = lw;
+    c.beginPath(); c.moveTo(-r * 0.15, r * 0.1); c.quadraticCurveTo(0, r * 0.05, r * 0.15, r * 0.1);
+    c.quadraticCurveTo(r * 0.14, r * 0.24, 0, r * 0.27); c.quadraticCurveTo(-r * 0.14, r * 0.24, -r * 0.15, r * 0.1); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(-r * 0.05, r * 0.12, r * 0.04, r * 0.025, 0, 0, 7); c.fill();
+    if (stage === 3) { c.fillStyle = 'rgba(255,60,60,.28)'; c.beginPath(); c.ellipse(0, -r * 0.02, hx, hy, 0, 0, 7); c.fill(); }
     c.restore();
   },
   treat(c, it) {
@@ -703,7 +747,7 @@ HG.Intro = {
     const faceEnd = i.face + i.open;
     const ease = (x) => x * x * (3 - 2 * x);
     const mo = ease(Math.max(0, Math.min(1, (t - i.face) / i.open)));
-    const FX = W / 2, FY = 310, R = 118, MY = FY + R * 0.52;     // 얼굴 중심, 반지름, 입 위치
+    const FX = W / 2, FY = 300, R = 122, MY = FY + R * 0.5;     // 얼굴 중심, 반지름, 입 위치
     if (t < faceEnd) {
       c.fillStyle = '#ffd9e6'; c.fillRect(0, 0, W, H);
       HG.Hud.face(c, FX, FY, R, 0, mo);
